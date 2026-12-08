@@ -289,7 +289,7 @@ table.t td,table.t th{padding:6px 8px;border-bottom:1px solid #dde5f0;text-align
 <div class="modal" id="mdl"><div class="mbox">
  <div class="mhead">
   <b style="font-size:20px;margin-right:10px">Öğretmen Kontrol Paneli</b>
-  <button class="tab on" data-t="stu">Öğrenciler</button><button class="tab" data-t="set">Ayarlar</button><button class="tab" data-t="pak">Soru Paketleri</button><button class="tab" data-t="ses">Gizemli Ses</button><button class="tab" data-t="kap">Kapanış</button><button class="tab" data-t="sur">Sürpriz</button><button class="tab" data-t="que">Sorular</button><button class="tab" data-t="net">Bağlantı</button>
+  <button class="tab on" data-t="stu">Öğrenciler</button><button class="tab" data-t="set">Ayarlar</button><button class="tab" data-t="pak">Soru Paketleri</button><button class="tab" data-t="ses">Gizemli Ses</button><button class="tab" data-t="kap">Kapanış</button><button class="tab" data-t="sur">Sürpriz</button><button class="tab" data-t="que">Sorular</button><button class="tab" data-t="net">Bağlantı</button><button class="tab" data-t="his">Kayıtlı Sonuçlar / Geçmiş</button>
   <span style="flex:1"></span><button class="btn" id="mClose">Kapat</button>
  </div>
  <div class="mbody" id="mBody"></div>
@@ -375,7 +375,7 @@ const SURPRISE_DEF={enabled:true,announce:"Şimdi de küçük bir sürpriz...",b
 const kb=s=>new TextEncoder().encode(s);
 function xenc(text,key){const t=kb(text),k=kb(key||'x');let s='';t.forEach((b,i)=>{s+=String.fromCharCode(b^k[i%k.length]^((i*31)&255))});return btoa(s)}
 function xdec(b64,key){try{const s=atob(b64),k=kb(key||'x'),o=new Uint8Array(s.length);for(let i=0;i<s.length;i++)o[i]=s.charCodeAt(i)^k[i%k.length]^((i*31)&255);return new TextDecoder().decode(o)}catch(e){return''}}
-const DEFAULT_SET={timer:15,shieldRounds:[2,4,6],shieldCount:1,pin:'1234',joinUrl:'',sbUrl:'',sbKey:'',finalN:3,tts:{on:true,opts:false,note:false,rate:0.97},intro:{lines:INTRO_LINES,rate:0.9,pitch:0.6,speak:true,auto:true},closing:{lines:CLOSING_LINES,rate:0.9,pitch:0.6,speak:true,skipAnons:false},bgSymbols:true,surprise:SURPRISE_DEF};
+const DEFAULT_SET={timer:15,shieldRounds:[2,4,6],shieldCount:1,pin:'1234',joinUrl:'',sbUrl:'',sbKey:'',finalN:3,rankMode:'scoreTime',tts:{on:true,opts:false,note:false,rate:0.97},intro:{lines:INTRO_LINES,rate:0.9,pitch:0.6,speak:true,auto:true},closing:{lines:CLOSING_LINES,rate:0.9,pitch:0.6,speak:true,skipAnons:false},bgSymbols:true,surprise:SURPRISE_DEF};
 
 /* ---------- Ses ---------- */
 let AC=null,muted=LS.get('hz-mute',false);
@@ -430,11 +430,32 @@ let G=LS.get('hz-g',null)||{phase:'lobby',round:0,players:{},endsAt:0,finalists:
 G.players=G.players||{};
 const P=()=>Object.values(G.players);
 const active=()=>P().filter(p=>p.status==='active');
-const curQ=()=>{const Q=Qa();return Q[((G.round||1)-1)%Q.length]};
+const curQ=()=>{const Q=Qa();return Q[Math.min(Math.max((G.round||1)-1,0),Q.length-1)]};
+const fmtMs=ms=>ms==null?'—':(ms/1000).toFixed(1).replace('.',',')+' sn';
+const tieMs=(a,b)=>(SET.rankMode||'scoreTime')==='scoreTime'?((a.n?a.totalMs:1e12)-(b.n?b.totalMs:1e12)):0;
+const rankCmp=(a,b)=>(a.refill?1:0)-(b.refill?1:0)||(b.score||0)-(a.score||0)||tieMs(a,b);
+const allRank=()=>P().slice().sort((a,b)=>(b.score||0)-(a.score||0)||tieMs(a,b));
+const statLine=p=>(p.score!=null?(p.score||0)+' doğru':'0 doğru')+' · ⏱ '+(p.n?fmtMs(p.totalMs)+' (ort. '+fmtMs(p.avgMs)+')':'—');
+/* ---------- Kalıcı kayıt (localStorage + Supabase arena_sessions) ---------- */
+function sessionPayload(kind){const q=Qa();return{kind,sid:G.sid,room,round:G.round,qTotal:q.length,pack:(activePack()||{}).name||'',rankMode:SET.rankMode||'scoreTime',savedAt:new Date().toISOString(),done:!!G.done,
+ finalists:(G.finalists||[]).map(id=>G.players[id]&&G.players[id].name).filter(Boolean),
+ ranking:allRank().map((p,i)=>({rank:i+1,name:p.name,score:p.score||0,status:p.status,answered:p.n||0,totalMs:p.totalMs||0,avgMs:p.avgMs||0,times:p.times||[]})),
+ pairs:G.pairs?Object.keys(G.pairs).map(a=>({from:G.players[a]&&G.players[a].name,to:G.players[G.pairs[a]]&&G.players[G.pairs[a]].name})):[]}}
+function sbInsert(rec){const u=SET.sbUrl,k=SET.sbKey;if(!u||!k||!window.supabase){rec.sync='yok';return}
+ try{window.__hzSb=window.__hzSb||window.supabase.createClient(u,k);
+  window.__hzSb.from('arena_sessions').insert({room_code:rec.room,title:rec.title,payload:rec.payload}).then(r=>{
+   const h=LS.get('hz-history',[]);const x=h.find(e=>e.id===rec.id);if(x){x.sync=r&&r.error?('hata: '+(r.error.message||r.error)):'ok';LS.set('hz-history',h)}},
+   e=>{const h=LS.get('hz-history',[]);const x=h.find(e2=>e2.id===rec.id);if(x){x.sync='hata: '+(e&&e.message||e);LS.set('hz-history',h)}})}
+ catch(e){rec.sync='hata: '+e.message}}
+function saveSession(kind){G.sid=G.sid||uid();
+ const nm={final:'Oyun Sonu',manual:'Öğretmen Kaydı',pair:'Sürpriz Eşleşme'}[kind]||'Kayıt';
+ const rec={id:uid(),sid:G.sid,kind,room,title:nm+' · Oda '+room+' · '+new Date().toLocaleString('tr-TR'),at:Date.now(),payload:sessionPayload(kind),sync:''};
+ sbInsert(rec);
+ let h=LS.get('hz-history',[]);h=h.filter(e=>!(e.sid===rec.sid&&e.kind===kind&&kind!=='manual'));h.unshift(rec);LS.set('hz-history',h.slice(0,200));return rec}
 let saveT=0,bcT=0,dirty=false;
 function save(){clearTimeout(saveT);saveT=setTimeout(()=>{LS.set('hz-g',G);LS.set('hz-set',SET);LS.set('hz-packs',PK);LS.set('hz-aid',AID)},300)}
 function snapshot(){const q=(G.phase==='question'||G.phase==='reveal')?curQ():null;
- return {t:'state',seq:++G.seq,room,phase:G.phase,round:G.round,endsIn:Math.max(0,G.endsAt-Date.now()),shieldOn:G.shieldOn,intro:G.intro?1:0,sur:G.pairs?1:0,total:active().length,
+ return {t:'state',seq:++G.seq,room,phase:G.phase,round:G.round,endsIn:Math.max(0,G.endsAt-Date.now()),shieldOn:G.shieldOn,intro:G.intro?1:0,done:G.done?1:0,sur:G.pairs?1:0,total:active().length,
   q:q&&{topic:q.topic,text:q.text,L:q.L,R:q.R},c:G.phase==='reveal'?curQ().c:null,note:G.phase==='reveal'?curQ().note:null,fin:G.finalists,
   pl:P().map(p=>[p.id,p.name,p.status,p.side,p.shields,p.armed?1:0,p.saved?1:0,p.elim||0,p.obs||''])}}
 function bcast(){clearTimeout(bcT);bcT=setTimeout(()=>Net.send(snapshot()),80)}
@@ -491,20 +512,21 @@ function endRound(){
  if(G.phase!=='question')return;
  const q=curQ();G.phase='reveal';let surv=[],out=[];
  active().forEach(p=>{p.saved=false;
+  if(p.side&&p.t){const ms=Math.max(0,p.t-(G.roundStart||p.t));p.times=p.times||[];p.times.push({r:G.round,ms,ok:p.side===q.c});p.n=(p.n||0)+1;p.totalMs=(p.totalMs||0)+ms;p.avgMs=Math.round(p.totalMs/p.n)}
   if(p.side===q.c)surv.push(p);
   else if(G.shieldOn&&p.armed&&p.shields>0){p.shields--;p.saved=true;surv.push(p)}
   else{p.status='observer';p.elim=G.round;p.obs=obsOf(q);out.push(p)}});
  surv.forEach(p=>{if(p.side===q.c){p.score=(p.score||0)+1;p.rt=p.t?p.t-(G.roundStart||0):99999}});
- const N=SET.finalN||3;
- if(surv.length<=N){ // son turda eksik kalan yerler elenenlerden tamamlanır
-  const need=N-surv.length;shuffle(out).slice(0,need).forEach(p=>{p.status='active';p.refill=true;surv.push(p)});
-  surv.sort((a,b)=>(a.refill?1:0)-(b.refill?1:0)||(b.score||0)-(a.score||0)||(a.rt||1e9)-(b.rt||1e9));G.finalists=surv.map(p=>p.id);surv.forEach(p=>p.status='finalist')}
- jingle(out.length?[523,659,784]:[784,988]);changed();ttsStop();if(T().on&&T().note)setTimeout(readNote,700)}
+ const N=SET.finalN||3,last=G.round>=Qa().length;
+ if(surv.length<=N||last){ // son turda / sorular bitince finalistler belirlenir
+  const need=Math.max(0,N-surv.length);shuffle(out).slice(0,need).forEach(p=>{p.status='active';p.refill=true;surv.push(p)});
+  surv.sort(rankCmp);surv=surv.slice(0,N);G.finalists=surv.map(p=>p.id);surv.forEach(p=>p.status='finalist');G.done=true}
+ jingle(out.length?[523,659,784]:[784,988]);if(G.done)saveSession('final');changed();ttsStop();if(T().on&&T().note)setTimeout(readNote,700)}
 function nextStep(){
- if(G.phase==='lobby'){if(P().length<4&&!G.testOk){toast('En az 4 öğrenci gerekli. 23 örnek öğrenci ekleyebilirsin.');return}startRound()}
+ if(G.phase==='lobby'){if(P().length<4&&!G.testOk){toast('En az 4 öğrenci gerekli. 23 örnek öğrenci ekleyebilirsin.');return}G.sid=uid();startRound()}
  else if(G.phase==='question')endRound();
- else if(G.phase==='reveal'){ttsStop();if(G.finalists){G.phase='podium';changed();ttsStop();if(window.__hz.finale)window.__hz.finale.start();else{jingle([523,659,784,1047]);confetti()}}else startRound()}}
-function reset(keep){const old=G.players;G={phase:'lobby',round:0,players:{},endsAt:0,finalists:null,shieldOn:false,seq:G.seq||0};
+ else if(G.phase==='reveal'){ttsStop();if(G.finalists){G.phase='podium';changed();ttsStop();if(window.__hz.finale)window.__hz.finale.start();else{jingle([523,659,784,1047]);confetti()}}else if(G.round>=Qa().length||G.done){toast('Sorular bitti. Yeni tur yalnızca öğretmen panelinden başlatılır.')}else startRound()}}
+function reset(keep){const old=G.players;G={phase:'lobby',round:0,players:{},endsAt:0,finalists:null,shieldOn:false,seq:G.seq||0,done:false};
  if(keep)Object.values(old).forEach(p=>{G.players[p.id]={id:p.id,name:p.name,status:'active',side:null,shields:SET.shieldCount,armed:false,t:0,sim:p.sim,k:p.k}});
  $$('.ch').forEach(e=>e.remove());chars={};changed()}
 function addSim(){let n=0;SIMNAMES.forEach(nm=>{if(P().length>=23||P().some(p=>p.name===nm))return;const id='sim'+uid();G.players[id]={id,name:nm,status:'active',side:null,shields:SET.shieldCount,armed:false,t:0,sim:true};n++});
@@ -580,7 +602,7 @@ function render(){
  if(ph==='podium')renderPodium();
  layout();tick()}
 function renderPodium(){const f=(G.finalists||[]).map(id=>G.players[id]).filter(Boolean);const hs=[250,200,170];
- $('#podSteps').innerHTML=f.map((p,i)=>`<div class="step" style="height:${Math.max(150,hs[0]-i*28)+30}px;width:${f.length>3?220:270}px;animation-delay:${i*.25}s"><div style="width:70px;margin:-100px auto 8px;height:80px">${avatar(p.id+p.name)}</div><div class="big">${['🥇','🥈','🥉'][i]||(i+1)+'.'}</div>${esc(p.name)}<small>${p.score!=null?p.score+' doğru · ':''}Finalist${p.refill?' (tamamlanan)':''}</small></div>`).join('')}
+ $('#podSteps').innerHTML=f.map((p,i)=>`<div class="step" style="height:${Math.max(150,hs[0]-i*28)+30}px;width:${f.length>3?220:270}px;animation-delay:${i*.25}s"><div style="width:70px;margin:-100px auto 8px;height:80px">${avatar(p.id+p.name)}</div><div class="big">${['🥇','🥈','🥉'][i]||(i+1)+'.'}</div>${esc(p.name)}<small>${statLine(p)}<br>Finalist${p.refill?' (tamamlanan)':''}</small></div>`).join('')}
 function confetti(){const c=['#ffe27a','#ff6b6b','#4a72ee','#3ddc84','#fff'];for(let i=0;i<90;i++){const e=document.createElement('i');e.className='confetti';e.style.cssText=`left:${rnd(1600)}px;background:${c[rnd(5)]};animation-duration:${2+Math.random()*3}s;animation-delay:${Math.random()*1.5}s`;$('#podium').appendChild(e);setTimeout(()=>e.remove(),6000)}}
 /* ---------- Zamanlayıcı ---------- */
 function tick(){const ph=G.phase,t=$('#timer');
@@ -603,10 +625,10 @@ addEventListener('pointerup',ev=>{if(!drag)return;const{e,p,moved}=drag;drag=nul
  if(side)setSide(p.id,side);else{if(p.side){p.side=null;p.t=0;changed()}else layout()}});
 /* ---------- Düğmeler ---------- */
 $('#bMain').onclick=nextStep;$('#bSkip').onclick=()=>{if(G.phase==='question')endRound()};
-$('#bSim').onclick=addSim;$('#bRand').onclick=randomize;$('#bNew').onclick=()=>reset(true);
+$('#bSim').onclick=addSim;$('#bRand').onclick=randomize;$('#bNew').onclick=()=>{if(!G.sid)G.sid=uid();reset(true)};
 $('#bMute').onclick=()=>{window.__hz.setMuted(!window.__hz.isMuted());render()};
 $('#bFull').onclick=()=>{try{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()}catch(e){}};
-ttsUI();window.__hz.host={next:nextStep,confetti,tts:{speak,stop:ttsStop,ui:ttsUI},G:()=>G,get SET(){return SET},set SET(v){SET=v},get Q(){return Qa()},set Q(v){activePack().questions=v},get PK(){return PK},set PK(v){PK=v},get AID(){return AID},set AID(v){AID=v},activePack,autoObs,obsOf,room,changed,reset,addSim,P,toast,save,Net,renderLobby,setSide};
+ttsUI();window.__hz.host={next:nextStep,confetti,tts:{speak,stop:ttsStop,ui:ttsUI},G:()=>G,get SET(){return SET},set SET(v){SET=v},get Q(){return Qa()},set Q(v){activePack().questions=v},get PK(){return PK},set PK(v){PK=v},get AID(){return AID},set AID(v){AID=v},activePack,autoObs,obsOf,room,changed,reset,addSim,P,toast,save,Net,renderLobby,setSide,saveSession,allRank,fmtMs,statLine,rankCmp,startNewRound(){if(G.phase==='lobby'||G.phase==='podium'||G.done){reset(true);G.sid=uid()}}};
 render();Net.send(snapshot());
 })();
 </script>
@@ -678,7 +700,7 @@ $('#pinOk').onclick=()=>{if($('#pinIn').value===H.SET.pin){unlocked=true;$('#pin
 $('#pinIn').onkeydown=e=>{if(e.key==='Enter')$('#pinOk').click()};
 $('#mClose').onclick=()=>{$('#mdl').classList.remove('on');H.changed()};
 $$('.mhead .tab').forEach(b=>b.onclick=()=>{tab=b.dataset.t;$$('.mhead .tab').forEach(x=>x.classList.toggle('on',x===b));draw()});
-function draw(){({stu,set,pak,ses,kap,sur,que,net})[tab]()}
+function draw(){({stu,set,pak,ses,kap,sur,que,net,his})[tab]()}
 function stu(){const G=H.G(),P=H.P();const tg=p=>p.status==='active'?'<span class="tg a">Aktif</span>':p.status==='finalist'?'<span class="tg f">Finalist</span>':'<span class="tg o">Gözlemci Destek Ekibi</span>';
  $('#mBody').innerHTML=`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><button class="btn" id="a1">👥 23 örnek öğrenci ekle</button><button class="btn" id="a2">↺ Oyunu sıfırla (öğrenciler kalsın)</button><button class="btn red" id="a3">🗑 Tüm öğrencileri sil ve sıfırla</button></div>
  <div>Toplam <b>${P.length}</b> · Aktif <b>${P.filter(p=>p.status==='active').length}</b> · Gözlemci <b>${P.filter(p=>p.status==='observer').length}</b></div>
@@ -687,7 +709,8 @@ function stu(){const G=H.G(),P=H.P();const tg=p=>p.status==='active'?'<span clas
  $$('[data-k]').forEach(b=>b.onclick=()=>{delete H.G().players[b.dataset.k];H.changed();stu()})}
 function set(){const S=H.SET,mx=Math.max(10,H.Q.length);
  $('#mBody').innerHTML=`<div class="grid2"><div><label>Soru süresi (sn)</label><input type="number" id="s1" min="5" max="120" value="${S.timer}"></div><div><label>Kişi başı Harezmi Kalkanı sayısı</label><input type="number" id="s2" min="0" max="5" value="${S.shieldCount}"></div>
- <div><label>Finalist sayısı</label><input type="number" id="s3" min="1" max="10" value="${S.finalN||3}"></div><div><label>Öğretmen şifresi</label><input type="text" id="s4" value="${esc(S.pin)}"></div></div>
+ <div><label>Finalist sayısı</label><input type="number" id="s3" min="1" max="10" value="${S.finalN||3}"></div><div><label>Öğretmen şifresi</label><input type="text" id="s4" value="${esc(S.pin)}"></div>
+ <div><label>Sıralama ölçütü</label><select id="s5"><option value="scoreTime" ${(S.rankMode||'scoreTime')==='scoreTime'?'selected':''}>Puan + Süre (Eşitlikte Hız)</option><option value="scoreOnly" ${S.rankMode==='scoreOnly'?'selected':''}>Sadece Puan</option></select></div></div>
  <label>Kalkanın aktif olacağı turlar</label><div>${Array.from({length:mx+2},(_,i)=>`<label class="shchk"><input type="checkbox" data-r="${i+1}" ${S.shieldRounds.includes(i+1)?'checked':''}>${i+1}. tur</label>`).join('')}</div>
  <div class="qrow" style="margin-top:12px"><b>🔊 Sesli soru okuma (Türkçe)</b><br>
  <label class="shchk"><input type="checkbox" id="t1" ${(S.tts||{}).on!==false?'checked':''}>Yeni soruda otomatik oku (varsayılan açık)</label><br>
@@ -696,7 +719,7 @@ function set(){const S=H.SET,mx=Math.max(10,H.Q.length);
  <label>Okuma hızı (0.80 – 1.05, önerilen 0.97)</label><input type="number" id="t4" step="0.01" min="0.8" max="1.05" value="${(S.tts||{}).rate||0.97}" style="max-width:140px"> <button class="btn" id="t5">Sesi dene</button></div>
  <p><button class="btn" id="sv">Kaydet</button> <span id="svm"></span></p><small>Kalkan sayısı değişikliği yeni katılanlara ve "Oyunu sıfırla" sonrası uygulanır.</small>`;
  $('#t5').onclick=()=>{S.tts=Object.assign({},S.tts,{rate:Math.min(1.05,Math.max(.8,+$('#t4').value||.97))});H.tts.speak('Merhaba! Bu, sesli soru okuma denemesidir. Soru bu tempoda okunacak.')};
- $('#sv').onclick=()=>{S.timer=+$('#s1').value||15;S.shieldCount=+$('#s2').value;S.finalN=+$('#s3').value||3;S.pin=$('#s4').value||'1234';S.tts={on:$('#t1').checked,opts:$('#t2').checked,note:$('#t3').checked,rate:Math.min(1.05,Math.max(.8,+$('#t4').value||.97))};H.tts.ui();S.shieldRounds=$$('[data-r]').filter(c=>c.checked).map(c=>+c.dataset.r);H.save();$('#svm').textContent='✓ Kaydedildi'}}
+ $('#sv').onclick=()=>{S.timer=+$('#s1').value||15;S.shieldCount=+$('#s2').value;S.finalN=+$('#s3').value||3;S.pin=$('#s4').value||'1234';S.rankMode=$('#s5').value;S.tts={on:$('#t1').checked,opts:$('#t2').checked,note:$('#t3').checked,rate:Math.min(1.05,Math.max(.8,+$('#t4').value||.97))};H.tts.ui();S.shieldRounds=$$('[data-r]').filter(c=>c.checked).map(c=>+c.dataset.r);H.save();$('#svm').textContent='✓ Kaydedildi'}}
 
 function summ(p){const w=[...new Set(p.questions.map(q=>q.week).filter(Boolean))],s=[...new Set(p.questions.map(q=>q.subj).filter(Boolean))];return (w.join(', ')||'—')+' · '+(s.join(', ')||'—')}
 function nextWeek(){const n=H.PK.map(p=>parseInt(p.name)).filter(x=>x>0);return (n.length?Math.max(...n)+1:H.PK.length+1)+'. Hafta'}
@@ -808,6 +831,26 @@ function que(){const Q=H.Q;
  $('#qi').onclick=()=>{$('#jbox').innerHTML=`<textarea id="jt" style="min-height:140px;width:100%" placeholder="Soru dizisini (JSON) buraya yapıştır"></textarea><button class="btn" id="jok">İçe aktar</button> <span id="jm"></span>`;
   $('#jok').onclick=()=>{try{const a=JSON.parse($('#jt').value);if(!Array.isArray(a)||!a.length||a.some(x=>!x.text||!x.L||!x.R||!['L','R'].includes(x.c)))throw 0;a.forEach(x=>{x.topic=x.topic||'';x.note=x.note||'';x.obs=x.obs||''});H.Q=a;H.save();que()}catch(e){$('#jm').textContent='Geçersiz JSON (text, L, R, c:"L"/"R" gerekli)'}}};
  $('#qd').onclick=()=>{H.Q=JSON.parse(JSON.stringify(DEFAULT_Q));H.save();que()}}
+function his(){const G=H.G(),LS=window.__hz.LS;let h=LS.get('hz-history',[]);const rm=(H.SET.rankMode||'scoreTime')==='scoreTime'?'Puan + Süre (Eşitlikte Hız)':'Sadece Puan';
+ const rk=H.allRank();
+ $('#mBody').innerHTML=`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><button class="btn" id="h1">💾 Şu anki sonucu kaydet</button><button class="btn" id="h2">▶ Yeni tur başlat (öğrenciler kalsın)</button><button class="btn red" id="h3">🆕 Yeni temiz oda aç</button></div>
+ <div id="hmsg" style="min-height:20px;color:#0a7bb3;font-weight:800"></div>
+ <h3>Güncel sıralama <small>(${rm})</small></h3>
+ <table class="t"><tr><th>#</th><th>Ad</th><th>Puan</th><th>Toplam süre</th><th>Ort. süre</th></tr>${rk.map((p,i)=>`<tr><td>${i+1}</td><td>${esc(p.name)}</td><td>${p.score||0}</td><td>${p.n?H.fmtMs(p.totalMs):'—'}</td><td>${p.n?H.fmtMs(p.avgMs):'—'}</td></tr>`).join('')||'<tr><td colspan="5">Henüz katılımcı yok</td></tr>'}</table>
+ <h3>Kayıtlı oturumlar (${h.length})</h3>
+ <table class="t"><tr><th>Kayıt</th><th>Oda</th><th>Supabase</th><th></th></tr>${h.map((e,i)=>`<tr><td>${esc(e.title)}</td><td>${esc(e.room)}</td><td>${esc(e.sync||'—')}</td><td><button class="btn" data-v="${i}">Detay</button></td></tr>`).join('')||'<tr><td colspan="4">Henüz kayıt yok</td></tr>'}</table><div id="hdet"></div>
+ <small>Supabase'e yazmak için tabloyu bir kez oluştur: <code>create table arena_sessions(id bigint generated always as identity primary key, created_at timestamptz default now(), room_code text, title text, payload jsonb); alter table arena_sessions enable row level security; create policy "ins" on arena_sessions for insert to anon with check (true);</code></small>`;
+ const msg=t=>$('#hmsg').textContent=t;const sure=(id,t)=>{const b=$('#'+id);if(b.dataset.ok)return true;b.dataset.ok=1;b.textContent=t;return false};
+ $('#h1').onclick=()=>{H.saveSession('manual');his()};
+ $('#h2').onclick=()=>{if(G.phase!=='lobby'&&G.phase!=='podium'&&!G.done&&G.round>0&&!sure('h2','Devam eden tur sıfırlanacak — onaylamak için tekrar bas'))return;H.saveSession('manual');H.startNewRound();msg('Yeni tur için hazır: ana ekranda “Etkinliği Başlat”a bas.');his()};
+ $('#h3').onclick=()=>{if(!sure('h3','Kayıt alınıp boş oda açılacak — onaylamak için tekrar bas'))return;H.saveSession('manual');
+  const c=Array.from({length:4},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random()*24)]).join('');
+  H.reset(false);try{localStorage.setItem('hz-room',JSON.stringify(c))}catch(e){}setTimeout(()=>location.reload(),700)};
+ $$('[data-v]').forEach(b=>b.onclick=()=>{const e=h[+b.dataset.v],p=e.payload||{};
+  $('#hdet').innerHTML=`<h3>${esc(e.title)}</h3><div>Tur: ${p.round}/${p.qTotal} · Paket: ${esc(p.pack||'')} · Ölçüt: ${p.rankMode==='scoreOnly'?'Sadece Puan':'Puan + Süre'} · Finalistler: ${esc((p.finalists||[]).join(', ')||'—')}</div>
+  <table class="t"><tr><th>#</th><th>Ad</th><th>Puan</th><th>Toplam</th><th>Ort.</th><th>Durum</th></tr>${(p.ranking||[]).map(r=>`<tr><td>${r.rank}</td><td>${esc(r.name)}</td><td>${r.score}</td><td>${r.answered?H.fmtMs(r.totalMs):'—'}</td><td>${r.answered?H.fmtMs(r.avgMs):'—'}</td><td>${esc(r.status)}</td></tr>`).join('')}</table>
+  ${(p.pairs||[]).length?`<b>Sürpriz eşleşme kaydı</b><div>${p.pairs.map(x=>esc(x.from)+' → '+esc(x.to)).join(' · ')}</div>`:''}`});
+}
 function net(){const S=H.SET;
  $('#mBody').innerHTML=`<p>Telefonların farklı cihazlardan bağlanması için ücretsiz bir <b>Supabase</b> projesi gerekir (tablo veya SQL gerekmez; yalnızca Realtime Broadcast kullanılır).</p>
  <ol><li>supabase.com'da proje oluştur.</li><li>Project Settings › API sayfasından <b>Project URL</b> ve <b>anon public</b> anahtarını kopyala.</li><li>Aşağıya yapıştırıp kaydet; QR kod otomatik güncellenir.</li></ol>
@@ -926,7 +969,7 @@ async function start(){
  $('#finHead').textContent=real?'FİNALİST KATILIMCILAR':'FİNALİST KATILIMCILAR (ÖRNEK)';$('#finRow').innerHTML='';
  const medal=['🥇','🥈','🥉'];
  for(let k=L.length-1;k>=0;k--){const p=L[k],c=document.createElement('div');c.className='fcard'+(k===0?' first':'');
-  c.innerHTML=`<div class="fr">${medal[k]||(k+1)+'.'}</div><div class="fav">${avatar(p.id+p.name)}</div><div class="fn">${esc(p.name)}</div><div class="fs">${p.score!=null?p.score+' doğru':''}${p.refill?' · tamamlanan':''}</div>`;
+  c.innerHTML=`<div class="fr">${medal[k]||(k+1)+'.'}</div><div class="fav">${avatar(p.id+p.name)}</div><div class="fn">${esc(p.name)}</div><div class="fs">${real?H.statLine(p):(p.score!=null?p.score+' doğru':'')}${p.refill?' · tamamlanan':''}</div>`;
   $('#finRow').insertBefore(c,$('#finRow').firstChild);X.tone(520,.25,'triangle',.15,0);X.tone(780,.4,'triangle',.15,.12);
   await Promise.all([X.say((k===0&&L.length>1?'Birinci. ':'')+p.name,CS()),wait(1800)]);if(my!==ftok)return}
  await wait(1500);if(my!==ftok)return;
@@ -975,7 +1018,7 @@ function make(){const P=H.P();
 function sendOne(id){const G=H.G(),p=G.players[id],rid=G.pairs&&G.pairs[id];if(!p||!rid||p.sim)return;const r=G.players[rid];if(!r)return;const S=SU();
  H.Net.send({t:'pair',to:id,n:xenc('HZ:'+r.name,p.k||id),look:S.look,gift:S.gift,secret:S.secret,label:S.label})}
 function sendAll(){Object.keys(H.G().pairs||{}).forEach(sendOne)}
-function deliver(pairs){H.G().pairs=pairs;H.changed();sendAll();setTimeout(sendAll,3000);setTimeout(sendAll,9000)}
+function deliver(pairs){H.G().pairs=pairs;H.changed();try{H.saveSession('pair')}catch(e){}sendAll();setTimeout(sendAll,3000);setTimeout(sendAll,9000)}
 function cancel(){stok++;active=false;$('#finSur').style.display='none';if(done){const d=done;done=null;d()}}
 function finish(my){if(my!==stok)return;cancel()}
 function stage(real){return new Promise(res=>{if(active)cancel();done=res;active=true;const my=++stok,S=SU();
