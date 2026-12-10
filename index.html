@@ -208,6 +208,46 @@ table.t td,table.t th{padding:6px 8px;border-bottom:1px solid #dde5f0;text-align
 #phJoin input{padding:16px;border-radius:16px;border:0;font-size:24px;text-align:center}
 .hide{display:none!important}
 @media (prefers-reduced-motion:reduce){.caustic,.shark{animation:none}}
+
+/* ---- Responsive / mobil uyumluluk (yalnızca düzen) ---- */
+.mbox,.mbox *{box-sizing:border-box}
+.mbox{max-width:100vw;max-width:100dvw}
+.mhead{flex-wrap:wrap;row-gap:6px}
+.mhead .tab{padding:6px 10px;font-size:15px;white-space:nowrap}
+.mhead>b{font-size:18px!important;margin-right:6px!important}
+table.t{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.mbody{overflow-x:hidden;overflow-wrap:anywhere;-webkit-overflow-scrolling:touch}
+.mbody img,.mbody code{max-width:100%}.mbody code{word-break:break-all}
+.mbody input,.mbody select,.mbody textarea{max-width:100%}
+#pinM .mbox{max-width:94vw}
+@media (max-width:820px){
+ .modal{align-items:stretch}
+ .mbox{width:100vw;height:100vh;height:100dvh;border-radius:0;font-size:16px}
+ .mhead{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;touch-action:pan-x;gap:6px;padding:10px 12px}
+ .mhead::-webkit-scrollbar{display:none}
+ .mhead>*{flex:0 0 auto}
+ .mhead>span{display:none}
+ .mhead #mClose{order:1;min-height:38px;width:auto!important;padding:6px 14px}
+ .mhead .tab{order:2}
+ .mbody{padding:12px}
+ .mbody .grid2{grid-template-columns:1fr}
+ .mbody [style*="display:flex"]{flex-direction:column;align-items:stretch}
+ .mbody .btn,.mbody button{min-height:46px;width:100%;font-size:17px}
+ .mbody .shchk{display:inline-block}
+ .mbody input[type=text],.mbody input[type=number],.mbody input[type=password],.mbody textarea,.mbody select{font-size:16px;padding:10px}
+ .mbody .qrow{padding:8px}
+ table.t td,table.t th{padding:6px;font-size:14px;white-space:nowrap}
+ table.t .btn,table.t button{width:auto;min-height:38px}
+ #pinM .mbox{width:92vw;height:auto;border-radius:20px}
+}
+@media (max-width:600px){
+ #phone h1{font-size:24px}
+ #phQ{font-size:18px}
+ .pbtn{min-height:110px}
+ #phJoin input{font-size:20px;padding:14px}
+ #qrBox{width:min(330px,80vw);height:min(330px,80vw)}
+}
+html,body{max-width:100vw;overflow-x:hidden}
 </style>
 <div id="boardWrap"><div id="stage">
  <div class="caustic"></div>
